@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="th" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BigQuery Release Notes</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <div class="header-top">
+                <h1>📊 BigQuery Release Notes</h1>
+                <div class="header-actions">
+                    <button id="themeToggle" class="btn-icon" title="สลับธีม">🌙</button>
+                    <button id="refreshBtn" class="btn-primary" onclick="refreshNotes()">
+                        <span class="spinner" id="spinner" style="display:none"></span>
+                        <span id="btnText">🔄 รีเฟรช</span>
+                    </button>
+                </div>
+            </div>
+            <div class="meta-info">
+                <span id="feedInfo">⏳ กำลังโหลด...</span>
+                <span id="countInfo"></span>
+            </div>
+        </header>
+
+        <div id="errorMsg" class="error-banner" style="display:none"></div>
+
+        <main id="entriesContainer">
+            <div class="loading-placeholder">
+                <div class="placeholder-card"></div>
+                <div class="placeholder-card"></div>
+                <div class="placeholder-card"></div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        const entriesContainer = document.getElementById('entriesContainer');
+        const refreshBtn = document.getElementById('refreshBtn');
+        const spinner = document.getElementById('spinner');
+        const btnText = document.getElementById('btnText');
+        const feedInfo = document.getElementById('feedInfo');
+        const countInfo = document.getElementById('countInfo');
+        const errorMsg = document.getElementById('errorMsg');
+
+        function formatDate(dateStr) {
+            try {
+                const d = new Date(dateStr);
+                return d.toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+            } catch {
+                return dateStr;
+            }
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        function stripAndCleanHtml(html) {
+            // เอาเฉพาะ <h3> และ <p> มาแสดงเป็น block สวยๆ
+            // ถ้าไม่มี h3/p ก็คืน raw text
+            if (!html) return '';
+            
+            // Parse tag: h3 → strong header, p → paragraph, a with href
+            let result = html;
+            
+            // แปลง <h3>...</h3> → <strong class="tag-announce">...</strong>
+            result = result.replace(/<h3>([^<]*)<\/h3>/gi, '<strong class="tag-announce">🏷️ $1</strong>');
+            
+            // แปลง <a href="...">...</a> → <a href="..." target="_blank">...</a>
+            result = result.replace(/<a href="([^"]+)">([^<]*)<\/a>/gi, '<a href="$1" target="_blank" rel="noopener" class="content-link">$2</a>');
+            
+            // <p> → ขึ้นบรรทัดใหม่ + margin
+            result = result.replace(/<p>/gi, '<p class="content-p">');
+            
+            // จำกัดความยาว (ตัด tag ออกก่อนนับ)
+            const plainLen = result.replace(/<[^>]*>/g, '').length;
+            if (plainLen > 800) {
+                // ตัดเฉพาะข้อความ ไม่เอา tags
+                let textOnly = result.replace(/<[^>]*>/g, '');
+                textOnly = textOnly.substring(0, 800) + '...';
+                // wrap กลับเป็น paragraph
+                return `<p class="content-p">${escapeHtml(textOnly)}</p>`;
+            }
+            
+            return result;
+        }
+
+        function showError(msg) {
+            errorMsg.textContent = msg;
+            errorMsg.style.display = 'block';
+            setTimeout(() => { errorMsg.style.display = 'none'; }, 5000);
+        }
+
+        function setLoading(loading) {
+            spinner.style.display = loading ? 'inline-block' : 'none';
+            btnText.textContent = loading ? 'กำลังโหลด...' : '🔄 รีเฟรช';
+            refreshBtn.disabled = loading;
+        }
+
+        function renderEntries(entries) {
+            if (!entries || entries.length === 0) {
+                entriesContainer.innerHTML = '<div class="empty-state">📭 ไม่มี release notes ในขณะนี้</div>';
+                return;
+            }
+
+            countInfo.textContent = `(${entries.length} รายการ)`;
+            feedInfo.textContent = `📅 อัปเดตล่าสุด: ${formatDate(entries[0].updated)}`;
+
+            let html = '';
+            entries.forEach((entry, i) => {
+                const title = escapeHtml(entry.title || 'ไม่มีหัวข้อ');
+                const url = entry.url || '#';
+                const date = formatDate(entry.updated);
+                const content = stripAndCleanHtml(entry.content || '');
+
+                html += `
+                <div class="card" style="animation-delay: ${i * 0.03}s">
+                    <div class="card-header">
+                        <h3><a href="${url}" target="_blank" rel="noopener">${title}</a></h3>
+                        <span class="card-date">${date}</span>
+                    </div>
+                    <div class="card-body">
+                        ${content || '<em>ไม่มีรายละเอียด</em>'}
+                    </div>
+                    <div class="card-actions">
+                        <a href="${url}" target="_blank" class="btn-sm" rel="noopener">🔗 เปิด</a>
+                        <button class="btn-sm btn-tweet" onclick="tweetNote('${escapeHtml(title).replace(/'/g, "\\'")}', '${url}')">🐦 ทวีต</button>
+                    </div>
+                </div>`;
+            });
+            entriesContainer.innerHTML = html;
+        }
+
+        function tweetNote(title, url) {
+            const text = `BigQuery Release Note: ${title}`;
+            const tweetUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(url)}`;
+            window.open(tweetUrl, '_blank', 'width=600,height=400');
+        }
+
+        async function refreshNotes() {
+            setLoading(true);
+            try {
+                const resp = await fetch('/refresh');
+                if (!resp.ok) {
+                    const err = await resp.json();
+                    throw new Error(err.error || 'เกิดข้อผิดพลาด');
+                }
+                const data = await resp.json();
+                renderEntries(data.entries);
+            } catch (err) {
+                showError('❌ ' + err.message);
+                entriesContainer.innerHTML = '<div class="empty-state">❌ ไม่สามารถโหลดข้อมูลได้</div>';
+            } finally {
+                setLoading(false);
+            }
+        }
+
+        // Theme toggle
+        const themeToggle = document.getElementById('themeToggle');
+        themeToggle.addEventListener('click', () => {
+            const html = document.documentElement;
+            const current = html.getAttribute('data-theme');
+            const next = current === 'dark' ? 'light' : 'dark';
+            html.setAttribute('data-theme', next);
+            themeToggle.textContent = next === 'dark' ? '🌙' : '☀️';
+        });
+
+        // โหลดครั้งแรก
+        refreshNotes();
+    </script>
+</body>
+</html>
